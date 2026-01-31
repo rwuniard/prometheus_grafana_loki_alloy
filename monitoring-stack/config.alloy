@@ -1,0 +1,94 @@
+// Configure logging for Alloy itself
+logging {
+  level  = "info"
+  format = "logfmt"
+}
+
+// ===== DOCKER CONTAINER DISCOVERY =====
+
+// Discover all running Docker containers
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+// ===== LOGS COLLECTION PIPELINE =====
+
+// Collect logs from all Docker containers
+loki.source.docker "default" {
+  host             = "unix:///var/run/docker.sock"
+  targets          = discovery.docker.containers.targets
+  forward_to       = [loki.process.default.receiver]
+  //relabel_rules    = discovery.docker.containers.relabel_rules
+  refresh_interval = "5s"
+}
+
+// Process and enrich logs
+loki.process "default" {
+  // Add a stage to parse JSON logs (optional)
+  stage.json {
+    expressions = {
+      level = "level",
+      msg   = "message",
+    }
+  }
+
+  // Add custom labels
+  stage.labels {
+    values = {
+      environment = "dev",
+    }
+  }
+
+  forward_to = [loki.write.default.receiver]
+}
+
+// Send logs to Loki
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+    
+    // Retry on failure
+//    retry_backoff {
+//      min_period = "500ms"
+//      max_period = "5m"
+//      max_retries = 10
+//    }
+  }
+}
+
+// ===== METRICS COLLECTION PIPELINE =====
+
+// Scrape Prometheus metrics from discovered containers
+// (only works if containers expose /metrics endpoint)
+prometheus.scrape "containers" {
+  targets         = discovery.docker.containers.targets
+  forward_to      = [prometheus.remote_write.default.receiver]
+  scrape_interval = "15s"
+  scrape_timeout  = "10s"
+}
+
+// Send metrics to Prometheus
+prometheus.remote_write "default" {
+  endpoint {
+    url = "http://prometheus:9090/api/v1/write"
+    
+    queue_config {
+      capacity             = 10000
+      max_shards           = 10
+      min_shards           = 1
+      max_samples_per_send = 5000
+      batch_send_deadline  = "5s"
+    }
+  }
+}
+
+// ===== ALLOY SELF-MONITORING =====
+
+// Export Alloy's own metrics
+prometheus.exporter.self "alloy" {}
+
+// Scrape Alloy's own metrics
+prometheus.scrape "alloy_self" {
+  targets    = prometheus.exporter.self.alloy.targets
+  forward_to = [prometheus.remote_write.default.receiver]
+}
