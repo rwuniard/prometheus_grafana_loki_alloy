@@ -29,6 +29,7 @@ loki.process "default" {
     expressions = {
       level = "level",
       msg   = "message",
+      service = "service",
     }
   }
 
@@ -36,6 +37,8 @@ loki.process "default" {
   stage.labels {
     values = {
       environment = "dev",
+      level = "level",
+      service = "service",
     }
   }
 
